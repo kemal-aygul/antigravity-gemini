@@ -14,8 +14,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - name: Unit tests (no agy needed)
-        run: uv run --no-project --with "mcp>=2.3,<3" python plugins/antigravity-gemini/server/test_server.py --unit
+      - name: Lint
+        run: uvx ruff check plugins/antigravity-gemini/server
+      - name: Unit and fake-agy end-to-end tests
+        run: uv run --no-project --with "mcp>=2.3,<3" python plugins/antigravity-gemini/server/test_server.py --fake-e2e
       - name: Validate plugin JSON and agent frontmatter
         run: |
           uv run --no-project --with pyyaml python - <<'PY'

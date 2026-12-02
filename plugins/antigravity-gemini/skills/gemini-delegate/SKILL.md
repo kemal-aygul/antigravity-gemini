@@ -17,12 +17,14 @@ The plugin's MCP server (`antigravity`) wraps the local Antigravity CLI (`agy`).
 ## How to delegate
 
 - **Quick, self-contained task:** call `run_antigravity_agent` directly from the main session.
-- **A task for one Gemini 4 family:** use that family's subagent — `gemini-neon`, `gemini-carbon`, `gemini-hydrogen` or `gemini-argon`. Each one is pinned to its family, maps "effort <level>" in your prompt to the full model ID, and returns Gemini's answer verbatim (or a faithful summary when it is very long).
+- **A task for one Gemini 4 family:** use that family's subagent — `gemini-neon`, `gemini-carbon` or `gemini-hydrogen`. Each one is pinned to its family, maps "effort <level>" in your prompt to the full model ID, and returns Gemini's answer verbatim (or a faithful summary when it is very long).
 - **Any other model or a custom Antigravity agent:** use the `antigravity` subagent. It returns a compact handoff and keeps the output out of the main context.
 - **Independent tasks:** start them in parallel (several tool calls in one message).
 - **Follow-up on the same thread:** pass the earlier `conversation_id`.
 
-Write each prompt so it stands alone. The Gemini agent sees none of this conversation: state the goal, the files or the project folder (`cwd`), the expected output format, and what done looks like.
+Write each prompt so it stands alone. The Gemini agent sees none of this conversation: state the goal, the files or the project folder (`cwd`), the expected output format, and what done looks like. Keep the prompt under 30,000 characters (it travels as one command-line argument): put large content in files under `cwd` and name their paths instead of pasting them.
+
+Failed calls return `ok: false` with `error_type` (`validation`, `binary_missing`, `auth`, `timeout`, `quota`, `runtime`) and `retryable`. Retry only when `retryable` is true; for `auth`, ask the user to run `agy` and sign in; for `quota`, check `get_antigravity_usage` or switch to Hydrogen. API keys and tokens in error output are replaced with `[REDACTED]`.
 
 ## Choosing a model
 
@@ -33,13 +35,14 @@ Gemini 4 model IDs follow `gemini-4-<family>-<effort>`. Capability and cost belo
 | Neon | `gemini-neon` | low, medium, high, xhigh | 62 (xhigh) | $6.44 / 25.6 min | $3 / $15 | Hard work: multi-file design, debugging, analysis, code review, second opinions |
 | Carbon | `gemini-carbon` | low, medium, high | 60 (high) | $7.76 / 38.1 min | $2 / $10, $4 / $20 from 2026-12-01 | Alternative to Neon, or an independent second Gemini answer; slower |
 | Hydrogen | `gemini-hydrogen` | low, medium, high, xhigh | 54 (xhigh) | $3.16 / 15.9 min | $1.50 / $7.50 | Default for routine work: quick checks, translation, boilerplate, tests, summaries |
-| Argon | `gemini-argon` | low, medium, high | 51 (high) | $9.95 / 23.8 min | $2 / $10 | Deprecated: Antigravity removes it on 2026-11-30. Use only when asked for by name |
 
 For comparison on the same index: Claude Fable 5.2 65 (max), Claude Opus 5.5 59 (max), Claude Sonnet 5.5 55 (max), Claude Haiku 5.5 37 (max).
 
+Gemini 4 Argon and Gemini 3.8 Flash were removed from Antigravity on 2026-11-30.
+
 Plans: Hydrogen is available on all Google AI plans; Neon and Carbon need a paid Google AI Pro or Ultra plan (Neon is also available on Gemini Enterprise).
 
-Also available on most accounts: `gemini-pro-orchestrator*` (multi-step orchestration), `gemini-3.8-flash-*` (lightweight; also removed on 2026-11-30), and non-Gemini models routed through Antigravity.
+Also available on most accounts: `gemini-pro-orchestrator*` (multi-step orchestration) and non-Gemini models routed through Antigravity.
 
 Rules of thumb:
 - Start at `medium`. Use `high`/`xhigh` only for hard reasoning; `xhigh` exists only for Neon and Hydrogen.
