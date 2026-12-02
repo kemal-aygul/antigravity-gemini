@@ -2,6 +2,11 @@
 
 All notable changes to the antigravity-gemini plugin. Versions follow `plugins/antigravity-gemini/.claude-plugin/plugin.json`.
 
+## 0.6.1 — 2026-12-02
+
+### Added
+- "Terms of use" section in the README (English and Turkish) and the delegation skill. It summarizes the updated Google Antigravity Terms of Service (2026-12-01): calling the unmodified harness as a subagent or running it headless is allowed; raw model proxying, token reuse and account sharing are not; violations affect only Antigravity access. The skill tells Claude to delegate real tasks, not loops of tool-free prompts, and to ask before sending confidential data.
+
 ## 0.6.0 — 2026-12-02
 
 Improvements adopted after comparing the plugin with Google's `gemini-api-cli`.

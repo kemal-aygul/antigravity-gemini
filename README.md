@@ -69,6 +69,21 @@ Plans: Hydrogen works on every Google AI plan, including Free; Neon and Carbon n
 
 By default Gemini runs with Antigravity's sandbox on and without permission to edit files. Claude turns on file editing only when you ask for it.
 
+## Terms of use
+
+Your use of Antigravity through this plugin falls under the [Google Antigravity Terms of Service](https://antigravity.google/terms/). As of 2026-12-01 they allow running the unmodified Antigravity harness through its supported interfaces, including calling it as a tool or subagent from another harness, using the Antigravity CLI in headless mode, and extending it with MCP servers and plugins. That is how this plugin works: it starts the official `agy` CLI and never reads or reuses Antigravity's OAuth tokens.
+
+The terms forbid:
+- using Antigravity credentials or tokens in other software;
+- modifying or bypassing the Antigravity runtime, or using it as a raw model proxy for another agent loop or inference backend;
+- sharing, pooling or reselling one account's entitlements among several users.
+
+To stay clearly within them, give Gemini real agent tasks: reading files, writing output files, reviewing code. Do not run high-volume loops of short "no tools, just answer" prompts as a cheap model API, and keep your account to yourself. Violations can suspend your Antigravity access, with an appeal path to have it re-enabled; the terms say this does not affect the rest of your Google account.
+
+Google may use what you send to improve its products, and its reviewers may read it. You can turn that use off in Antigravity's settings, but do not send confidential material either way.
+
+This summary is not legal advice; the terms themselves govern and may change.
+
 ## Update / remove
 
 Update, then restart Claude Code so the new version loads:
@@ -105,6 +120,13 @@ Bu plugin, Claude Code içinden Google Antigravity'deki Gemini modellerini ve aj
 `setup` komutu eksikleri bulur, onayınızı alıp Git, uv ve `agy`'yi kurar. Girişi siz yaparsınız: terminalde bir kez `agy` çalıştırın. Ardından Claude Code'u yeniden başlatıp `/antigravity-gemini:agy-check` ile test edin. Sonra Claude'a "Bu fonksiyonu Gemini'ye inceletir misin?" gibi isteklerde bulunabilirsiniz. Kalan Gemini kotanızı görmek için "Gemini kotam ne durumda?" diye sorabilirsiniz. Güncellemek için `/plugin marketplace update antigravity-gemini` ve `/plugin update antigravity-gemini@antigravity-gemini` komutlarını çalıştırıp Claude Code'u yeniden başlatın.
 
 **Alt ajanlar:** Her Gemini 4 ailesi için bir alt ajan gelir: `gemini-neon` (zor işler), `gemini-carbon` (Neon'a alternatif) ve `gemini-hydrogen` (hızlı ve rutin işler). Hydrogen tüm planlarda (ücretsiz dahil) çalışır; Neon ve Carbon için ücretli Google AI Pro veya Ultra gerekir (Neon, Gemini Enterprise'da da var). Açıklamalarında yetenek ve maliyet bilgisi olduğu için Claude, işin zorluğuna göre uygun olanı seçebilir.
+
+**Kullanım koşulları:** Antigravity'nin [kullanım koşulları](https://antigravity.google/terms/) (1 Aralık 2026 itibarıyla) değiştirilmemiş Antigravity'yi başka bir harness'ten alt ajan olarak çağırmaya ve CLI'ı headless modda kullanmaya açıkça izin veriyor. Bu plugin de tam olarak bunu yapıyor. Yasak olanlar:
+- Antigravity token'larını başka yazılımlarda kullanmak.
+- Antigravity'yi başka bir ajan döngüsü için çıplak model API'si gibi kullanmak.
+- Tek hesabın haklarını birden fazla kişiyle paylaşmak.
+
+Gemini'ye gerçek görevler verin. Döngüde binlerce kısa "araç kullanma, sadece cevapla" çağrısı yapmayın. İhlalde yalnızca Antigravity erişimi askıya alınabilir ve yeniden açılması için itiraz yolu vardır; koşullara göre Google hesabınızın geri kalanı etkilenmez. Google gönderilen içeriği ürünlerini geliştirmek için kullanabilir ve inceleme ekipleri okuyabilir. Bu kullanımı ayarlardan kapatabilirsiniz, ama gizli belge göndermeyin. Bu özet hukuki görüş değildir; geçerli olan koşulların kendisidir.
 
 ## Changes
 
