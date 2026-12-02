@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -16,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from mcp.server import MCPServer
+
 
 def _default_agy_paths() -> list[str]:
     """Default install locations of the Antigravity CLI, without user-specific paths."""
@@ -27,6 +30,7 @@ def _default_agy_paths() -> list[str]:
     paths.append(str(home / "AppData" / "Local" / "agy" / "bin" / "agy.exe"))
     paths.append(str(home / ".local" / "bin" / "agy"))
     return paths
+
 
 VALID_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 VALID_MODES = {"accept-edits", "auto", "plan"}
@@ -42,9 +46,29 @@ AUTH_HINT_TOKENS = (
     "authentication",
     "credential",
 )
+QUOTA_HINT_TOKENS = (
+    "quota",
+    "exhausted",
+    "rate limit",
+    "resource_exhausted",
+    "429",
+)
+SECRET_ENV_VARS = (
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GOOGLE_GENAI_API_KEY",
+    "GOOGLE_CLOUD_ACCESS_TOKEN",
+)
+_GOOGLE_API_KEY_RE = re.compile(r"AIza[0-9A-Za-z_\-]{35}")
+_BEARER_TOKEN_RE = re.compile(r"\b(Bearer[ \t]+)[0-9A-Za-z_\-.~+/=]+")
+_OAUTH_TOKEN_RE = re.compile(r"ya29\.[0-9A-Za-z_\-\.]+")
 # Claude Code cuts every tool call at the "timeout" in .mcp.json (960 s); keep
 # agy's own limit plus the 15 s grace period below it.
 MAX_TIMEOUT_SECONDS = 940
+MAX_OUTPUT_BYTES = 4 * 1024 * 1024
+_OUTPUT_TRUNCATED_SUFFIX = "\n[output truncated at 4 MiB]"
+# Windows CreateProcess command line limit is 32767 chars; agy gets the prompt as one argument.
+MAX_PROMPT_CHARS = 30000
 
 mcp = MCPServer(
     name="antigravity-bridge",
@@ -53,6 +77,63 @@ mcp = MCPServer(
         "and custom subagents from Claude Code."
     ),
 )
+
+
+def redact_secrets(text: str) -> str:
+    """Replace sensitive env var values, API keys, Bearer tokens, and OAuth tokens."""
+    if not text:
+        return text
+
+    env_secrets: list[str] = []
+    for var_name in SECRET_ENV_VARS:
+        val = os.environ.get(var_name, "").strip()
+        if len(val) >= 8:
+            env_secrets.append(val)
+    for secret in sorted(set(env_secrets), key=len, reverse=True):
+        text = text.replace(secret, "[REDACTED]")
+
+    text = _GOOGLE_API_KEY_RE.sub("[REDACTED]", text)
+    text = _BEARER_TOKEN_RE.sub(r"\1[REDACTED]", text)
+    text = _OAUTH_TOKEN_RE.sub("[REDACTED]", text)
+    return text
+
+
+def _error_payload(
+    message: str,
+    error_type: str,
+    retryable: bool,
+    **extra: Any,
+) -> str:
+    """Serialize a structured MCP tool error response.
+
+    error_type is one of: "validation", "binary_missing", "auth",
+    "timeout", "quota", "runtime".
+    """
+    payload: dict[str, Any] = {
+        "ok": False,
+        "error": redact_secrets(message),
+        "error_type": error_type,
+        "retryable": retryable,
+        **extra,
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def _classify_cli_error(stdout: str, stderr: str) -> tuple[str, bool]:
+    """Classify a failed agy invocation into (error_type, retryable)."""
+    combined = f"{stderr}\n{stdout}".lower()
+    if any(tok in combined for tok in AUTH_HINT_TOKENS):
+        return "auth", False
+    if any(tok in combined for tok in QUOTA_HINT_TOKENS):
+        return "quota", True
+    return "runtime", True
+
+
+def _truncate_output(text: str) -> str:
+    """Cap decoded subprocess output at MAX_OUTPUT_BYTES characters."""
+    if len(text) > MAX_OUTPUT_BYTES:
+        return text[:MAX_OUTPUT_BYTES] + _OUTPUT_TRUNCATED_SUFFIX
+    return text
 
 
 def resolve_agy_binary() -> str:
@@ -167,10 +248,8 @@ def _kill_process_tree(pid: int) -> None:
     try:
         os.killpg(pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
 
 
 async def _run_subprocess(
@@ -208,16 +287,14 @@ async def _run_subprocess(
         )
     except (TimeoutError, asyncio.CancelledError):
         _kill_process_tree(proc.pid)
-        try:
+        with contextlib.suppress(TimeoutError, ProcessLookupError):
             await asyncio.wait_for(proc.wait(), timeout=5)
-        except (TimeoutError, ProcessLookupError):
-            pass
         raise
 
     return (
         proc.returncode if proc.returncode is not None else -1,
-        stdout_bytes.decode("utf-8", errors="replace"),
-        stderr_bytes.decode("utf-8", errors="replace"),
+        _truncate_output(stdout_bytes.decode("utf-8", errors="replace")),
+        _truncate_output(stderr_bytes.decode("utf-8", errors="replace")),
     )
 
 
@@ -230,10 +307,8 @@ def _extract_json_payload(stdout: str) -> Any:
     text = stdout.strip()
     if not text:
         return None
-    try:
+    with contextlib.suppress(json.JSONDecodeError):
         return json.loads(text)
-    except json.JSONDecodeError:
-        pass
 
     decoder = json.JSONDecoder()
     found: Any = None
@@ -260,44 +335,67 @@ async def list_antigravity_agents(workspace_dir: str = "") -> str:
         workspace_dir: Optional project directory to also scan .agents/agents/*.md.
     """
     if workspace_dir.strip() and not Path(workspace_dir.strip()).is_dir():
-        return json.dumps(
-            {"ok": False, "error": f"workspace_dir does not exist or is not a directory: {workspace_dir}"},
-            ensure_ascii=False,
-            indent=2,
+        return _error_payload(
+            f"workspace_dir does not exist or is not a directory: {workspace_dir}",
+            "validation",
+            False,
         )
 
     try:
         agy_bin = resolve_agy_binary()
     except FileNotFoundError as exc:
-        return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2)
+        return _error_payload(str(exc), "binary_missing", False)
 
-    cli_agents_output = ""
-    cli_stderr = ""
-    cli_exit = 0
     try:
         cli_exit, cli_agents_output, cli_stderr = await _run_subprocess(
             [agy_bin, "agents"],
             cwd=workspace_dir.strip() or None,
             timeout_seconds=20,
         )
-    except Exception as exc:
-        cli_exit = -1
-        cli_stderr = str(exc)
+    except TimeoutError:
+        return _error_payload(
+            "Antigravity CLI timed out while listing agents.",
+            "timeout",
+            True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return _error_payload(str(exc), "runtime", True)
 
     custom_agents = _scan_agent_dirs(workspace_dir)
+    redacted_output = redact_secrets(cli_agents_output.strip())
+    redacted_stderr = redact_secrets(cli_stderr.strip())
+    note = (
+        "Passing agent='' runs Antigravity's default primary agent, which "
+        "can also spawn built-in 'research' and 'browser' subagents."
+    )
+    if cli_exit != 0:
+        error_type, retryable = _classify_cli_error(cli_agents_output, cli_stderr)
+        extra: dict[str, Any] = {
+            "agy_binary": agy_bin,
+            "cli_exit_code": cli_exit,
+            "cli_agents_output": redacted_output,
+            "custom_agents": custom_agents,
+            "note": note,
+        }
+        if redacted_stderr:
+            extra["cli_stderr"] = redacted_stderr
+        return _error_payload(
+            f"Antigravity CLI 'agents' exited with code {cli_exit}.",
+            error_type,
+            retryable,
+            **extra,
+        )
+
     payload: dict[str, Any] = {
-        "ok": cli_exit == 0,
+        "ok": True,
         "agy_binary": agy_bin,
         "cli_exit_code": cli_exit,
-        "cli_agents_output": cli_agents_output.strip(),
+        "cli_agents_output": redacted_output,
         "custom_agents": custom_agents,
-        "note": (
-            "Passing agent='' runs Antigravity's default primary agent, which "
-            "can also spawn built-in 'research' and 'browser' subagents."
-        ),
+        "note": note,
     }
-    if cli_stderr.strip():
-        payload["cli_stderr"] = cli_stderr.strip()
+    if redacted_stderr:
+        payload["cli_stderr"] = redacted_stderr
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
@@ -306,12 +404,22 @@ async def list_antigravity_models() -> str:
     """List available models from the installed Antigravity CLI."""
     try:
         agy_bin = resolve_agy_binary()
+    except FileNotFoundError as exc:
+        return _error_payload(str(exc), "binary_missing", False)
+
+    try:
         exit_code, stdout, stderr = await _run_subprocess(
             [agy_bin, "models"],
             timeout_seconds=20,
         )
-    except Exception as exc:
-        return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2)
+    except TimeoutError:
+        return _error_payload(
+            "Antigravity CLI timed out while listing models.",
+            "timeout",
+            True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return _error_payload(str(exc), "runtime", True)
 
     models: list[dict[str, str]] = []
     for line in stdout.splitlines():
@@ -320,15 +428,34 @@ async def list_antigravity_models() -> str:
             if model_id.strip():
                 models.append({"id": model_id.strip(), "label": label.strip()})
 
+    redacted_raw = redact_secrets(stdout.strip()) if (not models and stdout.strip()) else ""
+    redacted_stderr = redact_secrets(stderr.strip())
+    if exit_code != 0:
+        error_type, retryable = _classify_cli_error(stdout, stderr)
+        extra: dict[str, Any] = {
+            "exit_code": exit_code,
+            "models": models,
+        }
+        if redacted_raw:
+            extra["raw_output"] = redacted_raw
+        if redacted_stderr:
+            extra["stderr"] = redacted_stderr
+        return _error_payload(
+            f"Antigravity CLI 'models' exited with code {exit_code}.",
+            error_type,
+            retryable,
+            **extra,
+        )
+
     payload: dict[str, Any] = {
-        "ok": exit_code == 0,
+        "ok": True,
         "exit_code": exit_code,
         "models": models,
     }
-    if not models and stdout.strip():
-        payload["raw_output"] = stdout.strip()
-    if stderr.strip():
-        payload["stderr"] = stderr.strip()
+    if redacted_raw:
+        payload["raw_output"] = redacted_raw
+    if redacted_stderr:
+        payload["stderr"] = redacted_stderr
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
@@ -364,27 +491,48 @@ async def get_antigravity_usage() -> str:
     """
     try:
         agy_bin = resolve_agy_binary()
+    except FileNotFoundError as exc:
+        return _error_payload(str(exc), "binary_missing", False)
+
+    try:
         exit_code, stdout, stderr = await _run_subprocess(
             [agy_bin, "-p", "/usage", "--print-timeout", "30s"],
             timeout_seconds=45,
         )
-    except Exception as exc:
-        return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2)
+    except TimeoutError:
+        return _error_payload(
+            "Antigravity CLI timed out while fetching usage.",
+            "timeout",
+            True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return _error_payload(str(exc), "runtime", True)
 
     rows = parse_usage_output(stdout)
+    ok = exit_code == 0 and bool(rows)
     payload: dict[str, Any] = {
-        "ok": exit_code == 0 and bool(rows),
+        "ok": ok,
         "exit_code": exit_code,
         "usage": rows,
     }
     if not rows:
-        payload["raw_output"] = stdout.strip()[:2000]
+        payload["raw_output"] = redact_secrets(stdout.strip())[:2000]
         payload["hint"] = (
             "No quota rows found. Accounts using a GEMINI_API_KEY have no account quota "
             "(see AI Studio); otherwise run '/usage' inside an interactive 'agy' session."
         )
-    if stderr.strip():
-        payload["stderr"] = stderr.strip()[:2000]
+    redacted_stderr = redact_secrets(stderr.strip())
+    if redacted_stderr:
+        payload["stderr"] = redacted_stderr[:2000]
+    if not ok:
+        error_type, retryable = _classify_cli_error(stdout, stderr)
+        payload["error_type"] = error_type
+        payload["retryable"] = retryable
+        if error_type == "auth":
+            payload["hint"] = (
+                "Authentication may be missing. Run 'agy' interactively once in a terminal "
+                "to sign in with your Google account."
+            )
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
@@ -441,7 +589,8 @@ async def run_antigravity_agent(
     """Run a task on an Antigravity agent in non-interactive headless mode.
 
     Args:
-        prompt: Instruction or task prompt for the Antigravity agent.
+        prompt: Instruction or task prompt for the Antigravity agent (at most 30000 chars;
+            put larger content in files under cwd and reference their paths instead).
         agent: Optional custom agent name (from list_antigravity_agents).
         model: Optional model ID (from list_antigravity_models).
         effort: Optional reasoning effort: low, medium, high, xhigh, max.
@@ -453,35 +602,46 @@ async def run_antigravity_agent(
         timeout_seconds: Maximum execution time in seconds (default 300, at most 940).
     """
     if not prompt.strip():
-        return json.dumps({"ok": False, "error": "prompt cannot be empty"}, indent=2)
+        return _error_payload("prompt cannot be empty", "validation", False)
+
+    if len(prompt) > MAX_PROMPT_CHARS:
+        return _error_payload(
+            f"Prompt is too long ({len(prompt)} chars, limit {MAX_PROMPT_CHARS}) for a "
+            "command-line argument. Put large content in files under `cwd` and reference "
+            "their paths in the prompt instead.",
+            "validation",
+            False,
+        )
 
     work_dir: str | None = None
     if cwd.strip():
         candidate = Path(cwd.strip())
         if not candidate.is_dir():
-            return json.dumps(
-                {"ok": False, "error": f"cwd does not exist or is not a directory: {cwd}"},
-                ensure_ascii=False,
-                indent=2,
+            return _error_payload(
+                f"cwd does not exist or is not a directory: {cwd}",
+                "validation",
+                False,
             )
         work_dir = str(candidate)
 
     effort_clean = effort.strip().lower()
     if effort_clean and effort_clean not in VALID_EFFORTS:
-        return json.dumps(
-            {"ok": False, "error": f"Invalid effort '{effort}'. Must be one of: {sorted(VALID_EFFORTS)}"},
-            indent=2,
+        return _error_payload(
+            f"Invalid effort '{effort}'. Must be one of: {sorted(VALID_EFFORTS)}",
+            "validation",
+            False,
         )
 
     mode_clean = mode.strip().lower()
     if mode_clean and mode_clean not in VALID_MODES:
-        return json.dumps(
-            {"ok": False, "error": f"Invalid mode '{mode}'. Must be one of: {sorted(VALID_MODES)}"},
-            indent=2,
+        return _error_payload(
+            f"Invalid mode '{mode}'. Must be one of: {sorted(VALID_MODES)}",
+            "validation",
+            False,
         )
 
     if timeout_seconds <= 0:
-        return json.dumps({"ok": False, "error": "timeout_seconds must be > 0"}, indent=2)
+        return _error_payload("timeout_seconds must be > 0", "validation", False)
     timeout_note = ""
     if timeout_seconds > MAX_TIMEOUT_SECONDS:
         timeout_note = (
@@ -493,7 +653,7 @@ async def run_antigravity_agent(
     try:
         agy_bin = resolve_agy_binary()
     except FileNotFoundError as exc:
-        return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2)
+        return _error_payload(str(exc), "binary_missing", False)
 
     cmd = build_run_command(
         agy_bin,
@@ -515,34 +675,43 @@ async def run_antigravity_agent(
             timeout_seconds=int(timeout_seconds) + 15,
         )
     except TimeoutError:
-        return json.dumps(
-            {
-                "ok": False,
-                "error": f"Antigravity CLI timed out after {timeout_seconds}s.",
-            },
-            indent=2,
+        return _error_payload(
+            f"Antigravity CLI timed out after {timeout_seconds}s.",
+            "timeout",
+            True,
         )
-    except Exception as exc:
-        return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2)
+    except Exception as exc:  # noqa: BLE001
+        return _error_payload(str(exc), "runtime", True)
 
     parsed = _extract_json_payload(stdout)
+    result_value: Any = parsed if parsed is not None else stdout.strip()
+    if isinstance(result_value, str):
+        result_value = redact_secrets(result_value)
+    elif isinstance(result_value, dict) and isinstance(result_value.get("response"), str):
+        result_value = dict(result_value)
+        result_value["response"] = redact_secrets(result_value["response"])
+
     ok = exit_code == 0
     payload: dict[str, Any] = {
         "ok": ok,
         "exit_code": exit_code,
-        "result": parsed if parsed is not None else stdout.strip(),
+        "result": result_value,
     }
-    if stderr.strip() or not ok:
-        payload["stderr"] = stderr.strip()
+    redacted_stderr = redact_secrets(stderr.strip())
+    if redacted_stderr or not ok:
+        payload["stderr"] = redacted_stderr
     if timeout_note:
         payload["note"] = timeout_note
 
-    combined_err = f"{stderr}\n{stdout}".lower()
-    if not ok and any(tok in combined_err for tok in AUTH_HINT_TOKENS):
-        payload["hint"] = (
-            "Authentication may be missing. Run 'agy' interactively once in a terminal "
-            "to sign in with your Google account."
-        )
+    if not ok:
+        error_type, retryable = _classify_cli_error(stdout, stderr)
+        payload["error_type"] = error_type
+        payload["retryable"] = retryable
+        if error_type == "auth":
+            payload["hint"] = (
+                "Authentication may be missing. Run 'agy' interactively once in a terminal "
+                "to sign in with your Google account."
+            )
 
     return json.dumps(payload, ensure_ascii=False, indent=2)
 

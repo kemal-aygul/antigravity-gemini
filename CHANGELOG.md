@@ -2,6 +2,20 @@
 
 All notable changes to the antigravity-gemini plugin. Versions follow `plugins/antigravity-gemini/.claude-plugin/plugin.json`.
 
+## 0.6.0 — 2026-12-02
+
+Improvements adopted after comparing the plugin with Google's `gemini-api-cli`.
+
+### Removed
+- The `gemini-argon` subagent: Antigravity removed Gemini 4 Argon (and Gemini 3.8 Flash) on 2026-11-30. Docs no longer list them.
+
+### Added
+- Secret redaction: values of `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GENAI_API_KEY`, `GOOGLE_CLOUD_ACCESS_TOKEN`, Google API keys (`AIza…`), `Bearer` tokens and OAuth access tokens (`ya29.…`) are replaced with `[REDACTED]` in every error, stderr and raw output, and in the model's response text.
+- Output cap: `agy` stdout and stderr are each cut at 4 MiB, with a note.
+- Prompt length guard: prompts over 30,000 characters are refused with advice to pass file paths instead (Windows limits a command line to 32,767 characters).
+- Structured errors: every `ok: false` result has `error_type` (`validation`, `binary_missing`, `auth`, `timeout`, `quota`, `runtime`) and `retryable`.
+- CI runs all four MCP tools end to end against a stand-in `agy` (`server/fake_agy.py`), including the auth error path and redaction, and lints the server with ruff (`ruff.toml`).
+
 ## 0.5.1 — 2026-11-25
 
 Fixes from a Gemini 4 Neon review of 0.5.0, each checked against the code.

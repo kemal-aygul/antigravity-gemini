@@ -88,6 +88,6 @@ Yeni bir oturumda Claude'a doğal dille iş verebilirsiniz, örneğin:
 - "Kullanabildiğim Antigravity modellerini listele."
 - "Gemini kotam ne durumda?"
 
-Plugin her Gemini 4 ailesi için bir alt ajan da kurar: `gemini-neon` (zor işler), `gemini-carbon` (Neon'a alternatif), `gemini-hydrogen` (hızlı ve rutin işler) ve `gemini-argon` (30 Kasım 2026'da kaldırılıyor). Claude işin zorluğuna göre uygun olanı seçer; isterseniz adıyla da isteyebilirsiniz.
+Plugin her Gemini 4 ailesi için bir alt ajan da kurar: `gemini-neon` (zor işler), `gemini-carbon` (Neon'a alternatif) ve `gemini-hydrogen` (hızlı ve rutin işler). Claude işin zorluğuna göre uygun olanı seçer; isterseniz adıyla da isteyebilirsiniz.
 
 Sorun çıkarsa `/antigravity-gemini:setup` komutu gereksinimleri yeniden kontrol eder ve eksikleri onayınızla kurar.
