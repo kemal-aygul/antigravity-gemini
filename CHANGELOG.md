@@ -2,6 +2,11 @@
 
 All notable changes to the antigravity-gemini plugin. Versions follow `plugins/antigravity-gemini/.claude-plugin/plugin.json`.
 
+## 0.6.2 — 2026-12-08
+
+### Changed
+- Default task timeout is now 900 seconds (15 minutes) for `run_antigravity_agent` and for the `gemini-neon` and `gemini-hydrogen` subagents (were 300 and 600; `gemini-carbon` already used 900). The upper limit stays at 940 seconds.
+
 ## 0.6.1 — 2026-12-02
 
 ### Added
