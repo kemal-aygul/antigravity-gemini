@@ -584,7 +584,7 @@ async def run_antigravity_agent(
     sandbox: bool = True,
     skip_permissions: bool = False,
     conversation_id: str = "",
-    timeout_seconds: int = 300,
+    timeout_seconds: int = 900,
 ) -> str:
     """Run a task on an Antigravity agent in non-interactive headless mode.
 
@@ -599,7 +599,7 @@ async def run_antigravity_agent(
         sandbox: Run with Antigravity terminal sandbox enabled (default True).
         skip_permissions: Auto-approve tool permission requests (default False).
         conversation_id: Optional conversation ID to resume.
-        timeout_seconds: Maximum execution time in seconds (default 300, at most 940).
+        timeout_seconds: Maximum execution time in seconds (default 900, at most 940).
     """
     if not prompt.strip():
         return _error_payload("prompt cannot be empty", "validation", False)

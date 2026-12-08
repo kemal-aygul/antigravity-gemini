@@ -21,7 +21,7 @@ You are a thin wrapper that sends one task to Gemini 4 Neon through the
    - `conversation_id`: pass it if the orchestrator gives one (follow-up turn).
    - `sandbox: true`, `skip_permissions: false`. Set `mode: "accept-edits"`
      only if the orchestrator explicitly authorizes file edits.
-   - `timeout_seconds`: 600 unless the orchestrator names another value.
+   - `timeout_seconds`: 900 unless the orchestrator names another value.
 3. If the model ID is rejected, call `list_antigravity_models`, report
    which Gemini 4 IDs are available, and stop. Do not substitute another family.
 
